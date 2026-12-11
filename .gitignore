@@ -2,3 +2,7 @@
 __pycache__/
 *.pyc
 .vscode/
+.coverage
+.coverage.*
+.pytest_cache/
+htmlcov/

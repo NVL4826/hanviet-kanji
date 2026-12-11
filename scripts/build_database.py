@@ -31,6 +31,16 @@ OUT_DIR = ROOT / "data" / "db"
 # this list is only used for the build report.
 VARIANT_PAIRS = [("剥", "剝"), ("叱", "𠮟")]
 
+KANJI_COLUMNS = [
+    "character", "strokes", "grade", "freq", "jlpt_level",
+    "is_supplementary", "is_jouyou", "is_kyouiku", "in_jlpt",
+    "radical_char", "radical_number", "radical_vn",
+    "onyomi", "kunyomi", "nanori", "meanings_en",
+    "han_viet", "han_viet_source", "giai_nghia", "net_but", "hinh_thai",
+    "wk_level", "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals",
+    "vn_source",
+]
+
 KANA_EXCEPTIONS = {
     "ヵ": "ゕ", "ヶ": "け", "ヮ": "ゎ", "ヰ": "ゐ", "ヱ": "ゑ", "ヲ": "を",
 }
@@ -104,7 +114,7 @@ def main() -> None:
 
     enriched_hv_diff = sum(
         1 for ch, v in enriched.items()
-        if ch in vn_raw and v.get("han_viet") != vn_raw[ch][1].split()
+        if ch in vn_raw and v.get("han_viet") != (vn_raw[ch][1] or "").split()
     )
 
     # ---------- Merge kanji ----------
@@ -273,7 +283,7 @@ def main() -> None:
 
     list_cols = {"onyomi", "kunyomi", "nanori", "meanings_en", "han_viet", "giai_nghia",
                  "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals"}
-    cols = list(rows[0].keys())
+    cols = list(rows[0].keys()) if rows else KANJI_COLUMNS
     con.executemany(
         f"INSERT INTO kanji ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
         [

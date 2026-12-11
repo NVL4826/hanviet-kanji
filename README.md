@@ -4,6 +4,7 @@
 
 **Một database kanji hợp nhất từ nhiều nguồn dữ liệu mở, kèm công cụ tra cứu dòng lệnh.**
 
+[![Tests](https://github.com/NVL4826/hanviet-kanji/actions/workflows/test.yml/badge.svg)](https://github.com/NVL4826/hanviet-kanji/actions/workflows/test.yml)
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue)](https://www.python.org/)
 [![Kanji](https://img.shields.io/badge/Kanji-13%2C108-red)](#cơ-sở-dữ-liệu)
 [![Vocab](https://img.shields.io/badge/Vocab-7%2C811-orange)](#cơ-sở-dữ-liệu)
@@ -104,6 +105,8 @@ python3 scripts/lookup_kanji.py --format json 伊   # xuất JSON (dùng trong s
 python3 scripts/lookup_kanji.py --jlpt N5,N4       # mọi kanji thuộc các mức JLPT đã chọn
 python3 scripts/lookup_kanji.py --jouyou --limit 10
 python3 scripts/lookup_kanji.py --search nhật      # tìm chuỗi con trong đọc/Hán Việt/nghĩa/bộ
+python3 scripts/lookup_kanji.py --example-max-level N3 日  # chỉ lấy từ ví dụ từ N5 đến N3
+python3 scripts/lookup_kanji.py --exclude-examples 日      # không lấy từ ví dụ nào
 python3 scripts/lookup_kanji.py --file danh-sach-kanji.txt
 cat danh_sach.txt | python3 scripts/lookup_kanji.py -
 ```
@@ -123,6 +126,9 @@ cat danh_sach.txt | python3 scripts/lookup_kanji.py -
 | `--format txt\|json` | `txt` | Định dạng đầu ra |
 | `--output`, `-o` | stdout | Ghi đầu ra vào file |
 | `--max-examples N` | `5` | Số từ ví dụ tối đa cho mỗi kanji (`0` = tắt) |
+| `--example-jlpt N5,N4` | — | Chỉ lấy từ ví dụ thuộc các mức JLPT này (lặp lại được); kết hợp với `--example-max-level` thì lấy phần giao |
+| `--example-max-level N3` | — | Chỉ lấy từ ví dụ từ N5 đến mức này (dễ hơn hoặc bằng), vd `N3` = N5,N4,N3; nhập `3` cũng được |
+| `--exclude-examples`, `--no-examples` | tắt | Không lấy từ ví dụ nào; bỏ qua hẳn truy vấn examples nên nhanh hơn |
 | `--limit N` | `0` | Giới hạn số kết quả khi tra theo bộ lọc/search (`0` = không giới hạn) |
 | `--db PATH` | `data/db/kanji.sqlite` | Đường dẫn tới file database |
 
@@ -252,6 +258,8 @@ kanji/
 ├── LICENSE                    # Toàn văn CC BY-SA 4.0 chính thức (tải từ creativecommons.org)
 ├── NOTICE.md                  # Ghi công TASL, thông báo thay đổi và giấy phép từng thành phần
 ├── .gitignore
+├── .github/workflows/test.yml # CI: chạy unittest trên Python 3.9–3.13 khi push/PR
+├── tests/                     # Test suite cho build_database.py và lookup_kanji.py
 ├── scripts/
 │   ├── build_database.py      # Dựng database từ sources/
 │   └── lookup_kanji.py        # Tool tra cứu kanji

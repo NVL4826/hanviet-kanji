@@ -13,6 +13,9 @@ Usage examples:
     lookup_kanji.py --jlpt N5,N4        # all kanji with those JLPT levels
     lookup_kanji.py --jouyou            # all jouyou kanji
     lookup_kanji.py --search ご         # substring search over readings/meanings/han_viet
+    lookup_kanji.py --example-max-level N3 日  # examples only up to N3 (N5..N3)
+    lookup_kanji.py --example-jlpt N5 日        # examples only from N5 vocab
+    lookup_kanji.py --exclude-examples 日        # no example vocabulary at all
     lookup_kanji.py --file danh-sach-kanji.txt
     cat kanji.txt | lookup_kanji.py -   # read input from stdin
     lookup_kanji.py --format json 日    # machine-readable output
@@ -70,7 +73,7 @@ def open_db(path: Path) -> sqlite3.Connection:
 def decode_row(row: dict, list_cols) -> dict:
     out = {}
     for k, v in row.items():
-        if k in list_cols and isinstance(v, str) and v.startswith("["):
+        if k in list_cols and isinstance(v, str) and (v.startswith("[") or v == "null"):
             try:
                 v = json.loads(v)
             except json.JSONDecodeError:
@@ -185,26 +188,41 @@ def fetch_kanji(con, chars, jlpt_levels, flags, search, limit):
     return rows, missing
 
 
-def fetch_examples(con, chars, max_examples):
-    """One join query per chunk for all chars; returns {char: [vocab, ...]}."""
+def levels_at_most(level: str) -> list:
+    """JLPT levels at most as hard as `level` (N5 .. level)."""
+    return [lv for lv in ("N5", "N4", "N3", "N2", "N1") if JLPT_RANK[lv] <= JLPT_RANK[level]]
+
+
+def fetch_examples(con, chars, max_examples, example_levels=None):
+    """One join query per chunk for all chars; returns {char: [vocab, ...]}.
+
+    If `example_levels` is given, only vocabulary at those JLPT levels is
+    returned. `max_examples <= 0` skips the query entirely (fast path used
+    by --exclude-examples).
+    """
     result = {c: [] for c in chars}
-    if not chars or max_examples <= 0:
+    if not chars or max_examples <= 0 or example_levels == []:
         return result
     vocab_cols = ["id", "word", "reading", "romaji", "meanings", "level", "pos",
                   "examples", "other_forms", "other_readings"]
     select = ", ".join(f"v.{c}" for c in vocab_cols)
+    level_sql = ""
+    level_params = []
+    if example_levels is not None:
+        level_sql = f" AND v.level IN ({','.join('?' * len(example_levels))})"
+        level_params = list(example_levels)
     for i in range(0, len(chars), CHUNK):
         chunk = chars[i:i + CHUNK]
         sql = (
             f"SELECT kv.character AS _char, {select} FROM kanji_vocab kv "
             "JOIN vocab v ON v.id = kv.vocab_id "
-            f"WHERE kv.character IN ({','.join('?' * len(chunk))}) "
+            f"WHERE kv.character IN ({','.join('?' * len(chunk))}){level_sql} "
             "ORDER BY kv.character, "
             "CASE v.level WHEN 'N5' THEN 0 WHEN 'N4' THEN 1 WHEN 'N3' THEN 2 "
             "WHEN 'N2' THEN 3 WHEN 'N1' THEN 4 ELSE 5 END, "
             "LENGTH(v.word), v.word"
         )
-        for row in con.execute(sql, chunk):
+        for row in con.execute(sql, [*chunk, *level_params]):
             rec = decode_row(
                 {k: row[k] for k in vocab_cols}, VOCAB_LIST_COLUMNS
             )
@@ -301,6 +319,12 @@ def main(argv=None) -> int:
     p.add_argument("--output", "-o", type=Path, help="ghi đầu ra vào file thay vì stdout")
     p.add_argument("--max-examples", type=int, default=5,
                    help="số từ ví dụ tối đa cho mỗi kanji (0 = tắt)")
+    p.add_argument("--example-jlpt", action="append", metavar="N5,N4",
+                   help="chỉ lấy từ ví dụ thuộc các mức JLPT này (lặp lại được)")
+    p.add_argument("--example-max-level", metavar="N3",
+                   help="chỉ lấy từ ví dụ từ N5 đến mức này (dễ hơn hoặc bằng), vd N3 = N5,N4,N3")
+    p.add_argument("--exclude-examples", "--no-examples", action="store_true",
+                   help="không lấy từ ví dụ nào (bỏ qua truy vấn examples)")
     p.add_argument("--limit", type=int, default=0,
                    help="giới hạn số kanji trả về khi tra theo bộ lọc/search (0 = không giới hạn)")
     args = p.parse_args(argv)
@@ -312,10 +336,26 @@ def main(argv=None) -> int:
         else:
             chars.extend(chars_from_tokens(a))
     if args.file:
-        chars.extend(chars_from_file(args.file))
+        try:
+            chars.extend(chars_from_file(args.file))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            sys.exit(f"Không đọc được file danh sách kanji {args.file}: {exc}")
     chars = dedupe_preserve(chars)
 
     jlpt_levels = parse_jlpt(args.jlpt)
+
+    example_levels = parse_jlpt(args.example_jlpt) or None
+    if args.example_max_level:
+        parsed = parse_jlpt([args.example_max_level])
+        if len(parsed) != 1:
+            p.error("--example-max-level nhận đúng một mức, vd N3")
+        at_most = levels_at_most(parsed[0])
+        if example_levels:
+            keep = set(at_most)
+            example_levels = [lv for lv in ("N5", "N4", "N3", "N2", "N1")
+                              if lv in keep and lv in example_levels]
+        else:
+            example_levels = at_most
     flags = []
     if args.jouyou:
         flags.append(("is_jouyou", 1))
@@ -334,7 +374,10 @@ def main(argv=None) -> int:
         rows, missing = fetch_kanji(con, chars, jlpt_levels, flags, args.search, args.limit)
         if chars and args.limit:
             rows = rows[:args.limit]
-        examples = fetch_examples(con, [r["character"] for r in rows], args.max_examples)
+        effective_max = 0 if args.exclude_examples else args.max_examples
+        examples = fetch_examples(
+            con, [r["character"] for r in rows], effective_max, example_levels
+        )
     finally:
         con.close()
 
