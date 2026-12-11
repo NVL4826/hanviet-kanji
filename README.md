@@ -249,7 +249,7 @@ chép đè đúng các file tương ứng vào `sources/`, cập nhật commit �
 ```text
 kanji/
 ├── README.md                  # Tài liệu này
-├── LICENSE                    # Khai báo CC BY-SA 4.0 cho phần phái sinh từ OpenJLPT
+├── LICENSE                    # Toàn văn CC BY-SA 4.0 chính thức (tải từ creativecommons.org)
 ├── NOTICE.md                  # Ghi công TASL, thông báo thay đổi và giấy phép từng thành phần
 ├── .gitignore
 ├── scripts/
@@ -295,8 +295,9 @@ Dữ liệu trong repo này tuân theo giấy phép của từng nguồn gốc (
 
 Database hợp nhất trong repo này là **tác phẩm phái sinh đã chỉnh sửa** từ dữ liệu OpenJLPT
 (các thay đổi so với bản gốc được liệt kê trong [`NOTICE.md`](NOTICE.md)); phần phái sinh từ OpenJLPT
-được phát hành theo **CC BY-SA 4.0** (khai báo ở [`LICENSE`](LICENSE) thư mục gốc, toàn văn tại
-`sources/openjlpt/LICENSE`), và phải được ghi công khi tái phân phối, ví dụ:
+được phát hành theo **CC BY-SA 4.0** (toàn văn giấy phép chính thức tải từ Creative Commons tại
+[`LICENSE`](LICENSE) ở thư mục gốc — trùng byte với `sources/openjlpt/LICENSE`; phạm vi áp dụng
+ghi trong [`NOTICE.md`](NOTICE.md)), và phải được ghi công khi tái phân phối, ví dụ:
 
 > Contains data from [OpenJLPT](https://github.com/evanclan/OpenJLPT) (CC BY-SA 4.0), which uses
 > JMdict and KANJIDIC2 (EDRDG), Jonathan Waller's JLPT lists, and Tatoeba.
