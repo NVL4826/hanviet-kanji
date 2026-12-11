@@ -5,7 +5,7 @@
 **Một database kanji hợp nhất từ nhiều nguồn dữ liệu mở, kèm công cụ tra cứu dòng lệnh.**
 
 [![Tests](https://github.com/NVL4826/hanviet-kanji/actions/workflows/test.yml/badge.svg)](https://github.com/NVL4826/hanviet-kanji/actions/workflows/test.yml)
-[![Python](https://img.shields.io/badge/Python-3.9%2B-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-blue)](https://www.python.org/)
 [![Kanji](https://img.shields.io/badge/Kanji-13%2C108-red)](#cơ-sở-dữ-liệu)
 [![Vocab](https://img.shields.io/badge/Vocab-7%2C811-orange)](#cơ-sở-dữ-liệu)
 [![Data: CC BY-SA 4.0](https://img.shields.io/badge/Data-CC_BY_SA_4.0-green)](https://creativecommons.org/licenses/by-sa/4.0/)
@@ -65,7 +65,7 @@ là nguồn từ và câu ví dụ cho kanji.
 
 | Yêu cầu | Phiên bản |
 |---|---|
-| Python | ≥ 3.9 |
+| Python | ≥ 3.12 |
 | Thư viện ngoài | Không có |
 | Dung lượng đĩa | ~100 MB (dữ liệu nguồn + database đã build) |
 
@@ -258,7 +258,7 @@ kanji/
 ├── LICENSE                    # Toàn văn CC BY-SA 4.0 chính thức (tải từ creativecommons.org)
 ├── NOTICE.md                  # Ghi công TASL, thông báo thay đổi và giấy phép từng thành phần
 ├── .gitignore
-├── .github/workflows/test.yml # CI: chạy unittest trên Python 3.9–3.13 khi push/PR
+├── .github/workflows/test.yml # CI: chạy unittest trên Python 3.12–3.13 khi push/PR
 ├── tests/                     # Test suite cho build_database.py và lookup_kanji.py
 ├── scripts/
 │   ├── build_database.py      # Dựng database từ sources/
