@@ -60,14 +60,17 @@ def make_synthetic_db(path: Path) -> Path:
         kanji_row("日", strokes=4, grade=1, freq=1, jlpt_level="N5",
                   is_jouyou=1, is_kyouiku=1, in_jlpt=1, is_supplementary=0,
                   radical_char="日", radical_number=72, radical_vn="nhật 日 (+0 nét)",
+                  components='["日"]',
                   onyomi='["にち"]', kunyomi='["ひ"]', nanori='[]',
                   meanings_en='["day"]', han_viet='["nhật"]',
                   han_viet_source="kanjidictvn", giai_nghia='["[nhật] ngày"]',
                   net_but="丨フ一一", wk_level=2, wk_meanings='["Sun"]',
                   wk_readings_on='["にち"]', wk_readings_kun='["!ひ"]', wk_radicals='["Sun"]'),
         kanji_row("本", strokes=5, jlpt_level="N5", is_jouyou=1, is_kyouiku=1, in_jlpt=1,
+                  components='["木", "一"]',
                   meanings_en='["book"]', han_viet='["bản"]', onyomi='["ほん"]'),
         kanji_row("語", strokes=14, jlpt_level="N3", is_jouyou=1, in_jlpt=1,
+                  components='["言", "口", "五"]',
                   meanings_en='["language"]', han_viet='["ngữ"]'),
         # jlpt_level NULL, không cờ, không bộ Kangxi, han_viet rỗng, không ví dụ
         kanji_row("贅", strokes=18, jlpt_level=None,
@@ -308,9 +311,15 @@ class TestRenderTxt(unittest.TestCase):
         out = lk.render_txt([self.rec(han_viet_source="kanjidictvn")], {})
         self.assertNotIn("HanViet source", out)
 
-    def test_no_radical_char_no_kangxi_line(self):
+    def test_no_radical_char_shows_number_only(self):
         out = lk.render_txt([self.rec(radical_number=72)], {})
-        self.assertNotIn("Radical (Kangxi)", out)
+        self.assertIn("  Radical (Kangxi): #72", out)
+
+    def test_components_line_rendered_and_omitted_when_empty(self):
+        out = lk.render_txt([self.rec(components=["言", "口", "五"])], {})
+        self.assertIn("  Components: 言 口 五", out)
+        self.assertNotIn("Components", lk.render_txt([self.rec(components=[])], {}))
+        self.assertNotIn("Components", lk.render_txt([self.rec()], {}))
 
     def test_examples_render_levels_and_reading(self):
         ex = {"word": "一日", "reading": "いちにち", "level": "N5",
@@ -403,6 +412,24 @@ class TestFetchSynthetic(SyntheticDBMixin, unittest.TestCase):
     def test_search_percent_escaped(self):
         rows, _ = lk.fetch_kanji(self.con, [], [], [], "%", 0)
         self.assertEqual(rows, [])  # % literal, không khớp mọi dòng
+
+    def test_component_filter(self):
+        rows, _ = lk.fetch_kanji(self.con, [], [], [], None, 0, component="言")
+        self.assertEqual([r["character"] for r in rows], ["語"])
+        rows, _ = lk.fetch_kanji(self.con, [], [], [], None, 0, component="口")
+        self.assertEqual([r["character"] for r in rows], ["語"])
+        rows, _ = lk.fetch_kanji(self.con, [], [], [], None, 0, component="日")
+        self.assertEqual([r["character"] for r in rows], ["日"])
+
+    def test_component_filter_excludes_explicit_and_clears_missing(self):
+        rows, missing = lk.fetch_kanji(
+            self.con, ["日"], [], [], None, 0, component="言")
+        self.assertEqual(rows, [])
+        self.assertEqual(missing, [])
+
+    def test_component_decoded_as_list(self):
+        rows, _ = lk.fetch_kanji(self.con, ["語"], [], [], None, 0)
+        self.assertEqual(rows[0]["components"], ["言", "口", "五"])
 
 
 class TestFetchExamplesSynthetic(SyntheticDBMixin, unittest.TestCase):
@@ -588,6 +615,24 @@ class TestCliRealDb(unittest.TestCase):
         r, data = run_json(["--exclude-examples", "--supplementary"])
         self.assertEqual(len(data), 172)
 
+    def test_component_filter_real_db(self):
+        r, data = run_json(["--exclude-examples", "--component", "言"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(data)
+        self.assertIn("語", [x["character"] for x in data])
+        self.assertTrue(all("言" in (x["components"] or []) for x in data))
+
+    def test_component_filter_with_limit_and_txt(self):
+        r = run_cli(["--component", "言", "--limit", "3"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Components:", r.stdout)
+        self.assertIn("言 口 五", r.stdout)
+
+    def test_component_no_match_exit1(self):
+        r, data = run_json(["--exclude-examples", "--component", "%"])
+        self.assertEqual(r.returncode, 1)
+        self.assertIsNone(data)
+
     def test_combined_filters_intersect(self):
         r, data = run_json(["--exclude-examples", "--jlpt", "N5", "--kyouiku", "--limit", "1000"])
         self.assertTrue(all(x["jlpt_level"] == "N5" and x["is_kyouiku"] == 1 for x in data))
@@ -636,11 +681,22 @@ class TestCliRealDb(unittest.TestCase):
         self.assertNotIn("Flags:", r.stdout)
 
     def test_empty_han_viet_kanji(self):
-        r, data = run_json(["鯵"])
+        # 礇: không có ở cả 3 tầng (KanjidictVN/enriched/KANJIDIC2) -> vẫn trống
+        r, data = run_json(["礇"])
         self.assertEqual(r.returncode, 0)
         self.assertEqual(data[0]["han_viet"], [])
-        rtxt = run_cli(["鯵"])
+        rtxt = run_cli(["礇"])
         self.assertNotIn("HanViet:", rtxt.stdout)
+
+    def test_kanjidic2_fallback_han_viet(self):
+        # 鯵: trống ở KanjidictVN+enriched -> lấp bởi KANJIDIC2 (tầng 3)
+        r, data = run_json(["鯵"])
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(data[0]["han_viet"], ["tham"])
+        self.assertEqual(data[0]["han_viet_source"], "kanjidic2")
+        rtxt = run_cli(["鯵"])
+        self.assertIn("HanViet: tham", rtxt.stdout)
+        self.assertIn("HanViet source: kanjidic2", rtxt.stdout)
 
     def test_kanji_without_examples_txt_no_examples_section(self):
         # 㐂: không có ví dụ nào trong DB thật (kiểm chứng bằng kanji_vocab)

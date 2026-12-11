@@ -32,11 +32,11 @@ spec.loader.exec_module(bd)
 
 LIST_COLS = {"onyomi", "kunyomi", "nanori", "meanings_en", "han_viet",
              "giai_nghia", "wk_meanings", "wk_readings_on", "wk_readings_kun",
-             "wk_radicals"}
+             "wk_radicals", "components"}
 KANJI_COLUMNS = [
     "character", "strokes", "grade", "freq", "jlpt_level",
     "is_supplementary", "is_jouyou", "is_kyouiku", "in_jlpt",
-    "radical_char", "radical_number", "radical_vn",
+    "radical_char", "radical_number", "radical_vn", "components",
     "onyomi", "kunyomi", "nanori", "meanings_en",
     "han_viet", "han_viet_source", "giai_nghia", "net_but", "hinh_thai",
     "wk_level", "wk_meanings", "wk_readings_on", "wk_readings_kun",
@@ -114,9 +114,21 @@ def write_json(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
 
 
+def jk_entry(character, classical=None, vietnamese=None, **over):
+    """Entry kanji.json của jkindrix (chỉ các field build đọc được bơm vào)."""
+    e = {
+        "character": character,
+        "radical": {"classical": classical, "nelson": None},
+        "radical_components": [],
+        "readings_cjk": {"vietnamese": vietnamese or []},
+    }
+    e.update(over)
+    return e
+
+
 def write_sources(root, *, kd_full=None, jouyou=(), kyouiku=(),
                   oj_kanji=None, oj_vocab=None, oj_meta=MISSING,
-                  vn_banks=None, enriched=None):
+                  vn_banks=None, enriched=None, jk_radicals=None, jk_kanji=None):
     """Ghi cây sources/ tổng hợp đúng layout script đọc, dưới `root`."""
     src = root / "sources"
     write_json(src / "kanji-data" / "kanji.json", kd_full or {})
@@ -141,6 +153,12 @@ def write_sources(root, *, kd_full=None, jouyou=(), kyouiku=(),
     for i, bank in enumerate(vn_banks, start=1):
         write_json(src / "kanjidictvn" / f"kanji_bank_{i}.json", bank)
     write_json(src / "enriched-jouyou" / "kanji-jouyou.json", enriched or {})
+    if jk_radicals is None:
+        jk_radicals = {"metadata": {}, "radicals": [], "kanji_to_radicals": {}}
+    write_json(src / "japanese-language-data" / "radicals.json", jk_radicals)
+    if jk_kanji is None:
+        jk_kanji = {"metadata": {}, "kanji": []}
+    write_json(src / "japanese-language-data" / "kanji.json", jk_kanji)
     return root
 
 
@@ -598,7 +616,7 @@ class TestRichBuild(BuildBase):
         con = self.db_connect()
         info = con.execute("PRAGMA table_info(kanji)").fetchall()
         self.assertEqual([r["name"] for r in info], KANJI_COLUMNS)
-        self.assertEqual(len(info), 27)
+        self.assertEqual(len(info), 28)
         int_cols = {"strokes", "grade", "freq", "wk_level", "is_supplementary",
                     "is_jouyou", "is_kyouiku", "in_jlpt", "radical_number"}
         for r in info:
@@ -635,6 +653,8 @@ class TestRichBuild(BuildBase):
             "kanjidictvn_source": "https://github.com/trungnt2910/KanjiDictVN export (sources/kanjidictvn/, commit unknown)",
             "built_from": "scripts/build_database.py",
             "openjlpt_data_license": "CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/ (see root LICENSE and NOTICE.md)",
+            "japanese_language_data_commit": "04014e0 (vendored snapshot, see sources/README.md)",
+            "japanese_language_data_license": "CC BY-SA 4.0 (EDRDG KRADFILE/RADKFILE/KANJIDIC2 underlying; see sources/japanese-language-data/LICENSE and ATTRIBUTION.md)",
             "grammar_included": "no (kanji database; OpenJLPT grammar intentionally not ingested)",
         })
 
@@ -721,7 +741,7 @@ class TestRichBuild(BuildBase):
             "- is_kyouiku: 2",
             "- in_jlpt (Waller level present): 7",
             "- is_supplementary: 2",
-            "- With han_viet: 7 (from KanjidictVN: 5, from enriched jouyou fallback: 2)",
+            "- With han_viet: 7 (from KanjidictVN: 5, from enriched jouyou fallback: 2, from KANJIDIC2 last-resort fallback: 0)",
             "- With giai_nghia: 5",
             "- With radical_vn: 8",
             "- With net_but: 7",
@@ -770,7 +790,7 @@ class TestFocusedBuilds(BuildBase):
         write_sources(self.src_root, **minimal_sources(**kw))
 
     def test_kanji_columns_constant_matches_row_keys(self):
-        self.assertEqual(len(bd.KANJI_COLUMNS), 27)
+        self.assertEqual(len(bd.KANJI_COLUMNS), 28)
         self.assertEqual(bd.KANJI_COLUMNS, KANJI_COLUMNS)
 
     def test_duplicate_openjlpt_entry_last_level_wins(self):
@@ -914,6 +934,8 @@ class TestFocusedBuilds(BuildBase):
             "sources/kanjidictvn/kanji_bank_1.json",
             "sources/kanjidictvn/kanji_bank_2.json",
             "sources/enriched-jouyou/kanji-jouyou.json",
+            "sources/japanese-language-data/radicals.json",
+            "sources/japanese-language-data/kanji.json",
         ]
         for rel in rel_files:
             with self.subTest(file=rel):
@@ -940,6 +962,119 @@ class TestFocusedBuilds(BuildBase):
         with self.assertRaises(json.JSONDecodeError):
             self.build_synth()
         self.assertFalse((self.out_dir / "kanji.sqlite").exists())
+
+
+# ---------------------------------------------------------------------------
+# japanese-language-data: components + radical_number fill + han_viet tier 3
+# ---------------------------------------------------------------------------
+class TestJapaneseLanguageData(BuildBase):
+    def build_custom(self, *, mismatch=False):
+        write_sources(
+            self.src_root,
+            kd_full={
+                "日": kd_entry(jlpt_new=5),
+                "本": kd_entry(),
+                "語": kd_entry(),
+                "鯵": kd_entry(),
+                "川": kd_entry(),
+            },
+            oj_kanji={5: [oj_entry("日", "N5", radical="日", radical_number=72)]},
+            enriched={
+                "日": enr_entry(),
+                "本": enr_entry(han_viet=["bản-enr"]),
+                "川": enr_entry(han_viet=["xuyên-enr"]),
+            },
+            vn_banks=[[
+                vn_item("日", han="nhật"),
+                vn_item("川", han="xuyên-raw"),
+                vn_item("語", han=""),  # raw rỗng -> rơi xuống enriched/jk
+            ], []],
+            jk_radicals={
+                "metadata": {},
+                "radicals": [{"radical": "日", "classical_number": 72,
+                              "stroke_count": 4, "meanings": ["sun"], "kanji": []}],
+                "kanji_to_radicals": {
+                    "日": ["日"], "本": ["木", "一"], "語": ["言", "口", "五"],
+                    # 鯵 cố ý thiếu -> components []
+                },
+            },
+            jk_kanji={"metadata": {}, "kanji": [
+                jk_entry("日", classical=999, vietnamese=["JK-NHAT"],
+                         radical_components=["日"]),
+                jk_entry("本", classical=75, vietnamese=["bản-jk"],
+                         radical_components=["木", "一"]),
+                jk_entry("語", classical=149,
+                         vietnamese=["Ngu\u031b\u0303", "NGỮ", " ngữ ", ""],
+                         radical_components=(["言"] if mismatch else ["言", "口", "五"])),
+                jk_entry("鯵", classical=195, vietnamese=["Tham"]),
+                jk_entry("川", classical=47, vietnamese=["xuyên-jk"]),
+            ]},
+        )
+        self.build_synth()
+        return self.kanji_rows()
+
+    def test_components_assigned_and_missing_is_empty_list(self):
+        rows = self.build_custom()
+        self.assertEqual(rows["日"]["components"], ["日"])
+        self.assertEqual(rows["語"]["components"], ["言", "口", "五"])
+        self.assertEqual(rows["鯵"]["components"], [])
+
+    def test_radical_number_filled_only_when_openjlpt_missing(self):
+        rows = self.build_custom()
+        # 日: OJ có radical_number=72 -> không bị jk classical=999 ghi đè
+        self.assertEqual(rows["日"]["radical_number"], 72)
+        self.assertEqual(rows["日"]["radical_char"], "日")
+        # 語/鯵: không OJ -> lấp từ classical của jk, nhưng radical_char
+        # KHÔNG được suy ra từ số (nhiều biến thể cùng số Kangxi)
+        self.assertEqual(rows["語"]["radical_number"], 149)
+        self.assertIsNone(rows["語"]["radical_char"])
+        self.assertEqual(rows["鯵"]["radical_number"], 195)
+        self.assertIsNone(rows["鯵"]["radical_char"])
+
+    def test_han_viet_priority_three_tiers(self):
+        rows = self.build_custom()
+        self.assertEqual(rows["日"]["han_viet"], ["nhật"])  # raw thắng enriched+jk
+        self.assertEqual(rows["日"]["han_viet_source"], "kanjidictvn")
+        self.assertEqual(rows["川"]["han_viet"], ["xuyên-raw"])
+        self.assertEqual(rows["本"]["han_viet"], ["bản-enr"])  # enriched thắng jk
+        self.assertEqual(rows["本"]["han_viet_source"], "enriched-jouyou")
+        # 語: raw rỗng + không enriched -> tầng 3, NFC+lowercase+dedupe
+        self.assertEqual(rows["語"]["han_viet"], ["ngữ"])
+        self.assertEqual(rows["語"]["han_viet_source"], "kanjidic2")
+        self.assertEqual(rows["鯵"]["han_viet"], ["tham"])
+        self.assertEqual(rows["鯵"]["han_viet_source"], "kanjidic2")
+
+    def test_normalize_vietnamese_readings(self):
+        self.assertEqual(
+            bd.normalize_vietnamese_readings(
+                [" Á ", "A\u0301", "", None, 5, "á", "  "]),
+            ["á"])
+        self.assertEqual(bd.normalize_vietnamese_readings(None), [])
+        self.assertEqual(bd.normalize_vietnamese_readings([]), [])
+
+    def test_radical_number_stays_none_when_classical_missing(self):
+        write_sources(
+            self.src_root,
+            kd_full={"与": kd_entry(jlpt_new=None)},
+            jk_kanji={"metadata": {}, "kanji": [
+                jk_entry("与", classical=None, vietnamese=[])]},
+        )
+        self.build_synth()
+        r = self.kanji_rows()["与"]
+        self.assertIsNone(r["radical_number"])
+        self.assertIsNone(r["radical_char"])
+        self.assertEqual(r["han_viet"], [])
+        self.assertIsNone(r["han_viet_source"])
+
+    def test_report_counts_components_tier3_and_mismatch(self):
+        self.build_custom(mismatch=True)
+        report = self.report()
+        self.assertIn("With components (KRADFILE via japanese-language-data): 3", report)
+        self.assertIn("from KANJIDIC2 last-resort fallback: 2", report)
+        self.assertIn("Component radicals mismatch (radicals.json vs kanji.json "
+                      "radical_components): 1", report)
+        self.assertIn("| japanese-language-data radicals | 1 |", report)
+        self.assertIn("| japanese-language-data kanji | 5 |", report)
 
 
 # ---------------------------------------------------------------------------
@@ -993,6 +1128,18 @@ class TestRealSourcesIntegration(BuildBase):
         rows = self.kanji_rows()
         self.assertEqual(rows["日"]["han_viet"], ["nhật", "nhựt"])
         self.assertEqual(rows["日"]["han_viet_source"], "kanjidictvn")
+        # japanese-language-data enrichment (A+B)
+        self.assertEqual(rows["日"]["components"], ["日"])
+        self.assertEqual(
+            sum(1 for r in rows.values() if r["components"]), 12156)
+        self.assertEqual(
+            sum(1 for r in rows.values() if r["radical_number"] is not None),
+            13108)
+        self.assertEqual(rows["鯵"]["han_viet"], ["tham"])
+        self.assertEqual(rows["鯵"]["han_viet_source"], "kanjidic2")
+        self.assertEqual(
+            m["japanese_language_data_commit"],
+            "04014e0 (vendored snapshot, see sources/README.md)")
         self.assertEqual(rows["日"]["jlpt_level"], "N5")
         self.assertIsNone(rows["剥"]["jlpt_level"])      # biến thể jouyou
         self.assertEqual(rows["剝"]["is_supplementary"], 1)

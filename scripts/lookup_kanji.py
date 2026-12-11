@@ -13,6 +13,7 @@ Usage examples:
     lookup_kanji.py --jlpt N5,N4        # all kanji with those JLPT levels
     lookup_kanji.py --jouyou            # all jouyou kanji
     lookup_kanji.py --search ご         # substring search over readings/meanings/han_viet
+    lookup_kanji.py --component 日       # kanji containing this component radical
     lookup_kanji.py --example-max-level N3 日  # examples only up to N3 (N5..N3)
     lookup_kanji.py --example-jlpt N5 日        # examples only from N5 vocab
     lookup_kanji.py --exclude-examples 日        # no example vocabulary at all
@@ -39,7 +40,7 @@ DEFAULT_DB = ROOT / "data" / "db" / "kanji.sqlite"
 KANJI_COLUMNS = [
     "character", "strokes", "grade", "freq", "jlpt_level",
     "is_supplementary", "is_jouyou", "is_kyouiku", "in_jlpt",
-    "radical_char", "radical_number", "radical_vn",
+    "radical_char", "radical_number", "radical_vn", "components",
     "onyomi", "kunyomi", "nanori", "meanings_en",
     "han_viet", "han_viet_source", "giai_nghia", "net_but", "hinh_thai",
     "wk_level", "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals",
@@ -47,7 +48,7 @@ KANJI_COLUMNS = [
 ]
 LIST_COLUMNS = {
     "onyomi", "kunyomi", "nanori", "meanings_en", "han_viet", "giai_nghia",
-    "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals",
+    "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals", "components",
 }
 VOCAB_LIST_COLUMNS = {"meanings", "pos", "examples", "other_forms", "other_readings"}
 JLPT_RANK = {"N5": 0, "N4": 1, "N3": 2, "N2": 3, "N1": 4}
@@ -132,7 +133,7 @@ def dedupe_preserve(chars) -> list:
     return list(dict.fromkeys(chars))
 
 
-def fetch_kanji(con, chars, jlpt_levels, flags, search, limit):
+def fetch_kanji(con, chars, jlpt_levels, flags, search, limit, component=None):
     """Fetch kanji rows.
 
     Explicit `chars`: one chunked IN query, input order preserved.
@@ -151,6 +152,12 @@ def fetch_kanji(con, chars, jlpt_levels, flags, search, limit):
         cols = ("character", "onyomi", "kunyomi", "han_viet", "meanings_en", "radical_vn")
         where.append("(" + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in cols) + ")")
         params.extend([pattern] * len(cols))
+    if component:
+        # components is a JSON array text like '["｜", "一", "口"]'; match the
+        # whole quoted token so a component cannot match inside another token.
+        esc = component.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("components LIKE ? ESCAPE '\\'")
+        params.append(f'%"{esc}"%')
 
     order_case = (
         "CASE jlpt_level WHEN 'N5' THEN 0 WHEN 'N4' THEN 1 WHEN 'N3' THEN 2 "
@@ -267,8 +274,15 @@ def render_txt(rows, examples_by_char) -> str:
         add("HanViet", " ".join(rec["han_viet"] or []))
         add("Giai nghia", " | ".join(rec["giai_nghia"] or []))
         add("Radical (VN)", rec["radical_vn"])
-        add("Radical (Kangxi)", f"{rec['radical_char']} #{rec['radical_number']}"
-            if rec["radical_char"] else None)
+        if rec["radical_char"]:
+            radical_text = f"{rec['radical_char']} #{rec['radical_number']}" \
+                if rec["radical_number"] is not None else rec["radical_char"]
+        elif rec["radical_number"] is not None:
+            radical_text = f"#{rec['radical_number']}"
+        else:
+            radical_text = None
+        add("Radical (Kangxi)", radical_text)
+        add("Components", " ".join(rec.get("components") or []))
         add("Net but", rec["net_but"])
         add("Hinh thai", rec["hinh_thai"])
         add("WK level", rec["wk_level"])
@@ -313,6 +327,8 @@ def main(argv=None) -> int:
     p.add_argument("--in-jlpt", action="store_true", help="chỉ lấy kanji trong danh sách JLPT/Waller")
     p.add_argument("--search", metavar="TEXT",
                    help="tìm chuỗi con trong ký tự/đọc/han_viet/nghĩa tiếng Anh/tên bộ")
+    p.add_argument("--component", metavar="CHAR",
+                   help="chỉ lấy kanji chứa bộ thủ cấu thành này, vd --component 日")
     p.add_argument("--file", type=Path, help="file danh sách kanji (txt/csv mỗi dòng một kanji, hoặc json)")
     p.add_argument("--db", type=Path, default=DEFAULT_DB, help="đường dẫn kanji.sqlite")
     p.add_argument("--format", choices=["txt", "json"], default="txt", help="định dạng đầu ra")
@@ -366,12 +382,15 @@ def main(argv=None) -> int:
     if args.supplementary:
         flags.append(("is_supplementary", 1))
 
-    if not chars and not jlpt_levels and not flags and not args.search:
-        p.error("cần truyền kanji, --file, hoặc một bộ lọc (--jlpt/--jouyou/--kyouiku/--search)")
+    if not chars and not jlpt_levels and not flags and not args.search and not args.component:
+        p.error("cần truyền kanji, --file, hoặc một bộ lọc (--jlpt/--jouyou/--kyouiku/--search/--component)")
 
     con = open_db(args.db)
     try:
-        rows, missing = fetch_kanji(con, chars, jlpt_levels, flags, args.search, args.limit)
+        rows, missing = fetch_kanji(
+            con, chars, jlpt_levels, flags, args.search, args.limit,
+            component=args.component,
+        )
         if chars and args.limit:
             rows = rows[:args.limit]
         effective_max = 0 if args.exclude_examples else args.max_examples

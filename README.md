@@ -33,7 +33,8 @@ theo từng trường có chủ đích rõ ràng — cùng tool tra cứu nhanh,
 
 ## Tổng quan
 
-Repo này hợp nhất dữ liệu kanji từ ba nguồn mở (OpenJLPT/KANJIDIC2, kanji-data/WaniKani và KanjidictVN)
+Repo này hợp nhất dữ liệu kanji từ bốn nguồn mở (OpenJLPT/KANJIDIC2, kanji-data/WaniKani, KanjidictVN
+và japanese-language-data cho bộ thủ cấu thành/số Kangxi)
 thành một database SQLite duy nhất tại `data/db/kanji.sqlite`, đồng thời cung cấp hai công cụ dòng lệnh
 viết bằng Python thuần:
 
@@ -50,12 +51,12 @@ là nguồn từ và câu ví dụ cho kanji.
 - **Phủ trọn 13.108 kanji** trong một bảng duy nhất, kèm cờ `is_jouyou` (2.136), `is_kyouiku` (1.006),
   `in_jlpt` (2.211) và `is_supplementary` (172) để lọc nhanh theo nhóm.
 - **Đầy đủ thông tin mỗi kanji**: âm on/kun/nanori, nghĩa tiếng Anh, số nét, cấp học, tần suất,
-  bộ thủ Kangxi và tiếng Việt, âm Hán Việt, giải nghĩa, nét bút, dạng chữ IDS, cấp JLPT,
-  cùng các trường WaniKani (`wk_*`).
+  bộ thủ Kangxi và tiếng Việt, bộ thủ cấu thành (12.156 kanji), âm Hán Việt, giải nghĩa,
+  nét bút, dạng chữ IDS, cấp JLPT, cùng các trường WaniKani (`wk_*`).
 - **7.811 từ vựng ví dụ** (7.245 từ có câu Tatoeba kèm furigana) liên kết trực tiếp tới kanji
   qua bảng `kanji_vocab` (11.169 liên kết).
 - **Tra cứu linh hoạt**: nhập trực tiếp một hoặc nhiều kanji, đọc danh sách từ file/stdin,
-  lọc theo JLPT/cờ thành viên, hoặc tìm chuỗi con trong cách đọc, Hán Việt và nghĩa.
+  lọc theo JLPT/cờ thành viên/bộ thủ cấu thành, hoặc tìm chuỗi con trong cách đọc, Hán Việt và nghĩa.
 - **Hai định dạng đầu ra**: văn bản dễ đọc cho người học, JSON cho script khác sử dụng.
 - **Build tái lập được**: nguồn được vendor tối thiểu trong `sources/` và ghim theo commit;
   chạy lại `build_database.py` cho file JSONL giống hệt từng byte.
@@ -93,6 +94,7 @@ Ví dụ đầu ra:
   HanViet: nhật nhựt
   Giai nghia: [nhật] Mặt Trời | [nhật] ngày
   Radical (VN): nhật 日 (+0 nét)
+  Components: 日
   Examples:
     一日【いちにち】 (N5): one day, first of month
 ```
@@ -105,6 +107,7 @@ python3 scripts/lookup_kanji.py --format json 伊   # xuất JSON (dùng trong s
 python3 scripts/lookup_kanji.py --jlpt N5,N4       # mọi kanji thuộc các mức JLPT đã chọn
 python3 scripts/lookup_kanji.py --jouyou --limit 10
 python3 scripts/lookup_kanji.py --search nhật      # tìm chuỗi con trong đọc/Hán Việt/nghĩa/bộ
+python3 scripts/lookup_kanji.py --component 言      # kanji chứa bộ thủ cấu thành 言
 python3 scripts/lookup_kanji.py --example-max-level N3 日  # chỉ lấy từ ví dụ từ N5 đến N3
 python3 scripts/lookup_kanji.py --exclude-examples 日      # không lấy từ ví dụ nào
 python3 scripts/lookup_kanji.py --file danh-sach-kanji.txt
@@ -122,6 +125,7 @@ cat danh_sach.txt | python3 scripts/lookup_kanji.py -
 | `--supplementary` | tắt | Chỉ lấy kanji supplementary |
 | `--in-jlpt` | tắt | Chỉ lấy kanji trong danh sách JLPT/Waller |
 | `--search TEXT` | — | Tìm chuỗi con trong ký tự, cách đọc, Hán Việt, nghĩa tiếng Anh và tên bộ |
+| `--component CHAR` | — | Chỉ lấy kanji chứa bộ thủ cấu thành này (KRADFILE), vd `--component 言` |
 | `--file PATH` | — | Đọc danh sách kanji từ file (`.txt`/`.csv` mỗi dòng một kanji, hoặc `.json`) |
 | `--format txt\|json` | `txt` | Định dạng đầu ra |
 | `--output`, `-o` | stdout | Ghi đầu ra vào file |
@@ -163,7 +167,7 @@ bảng `meta` ghi commit đã pin của từng nguồn.
 | `kanji_vocab` | 11.169 | Liên kết kanji ↔ từ vựng chứa kanji đó (1.992 kanji có từ ví dụ) |
 | `meta` | — | Commit/phiên bản đã pin của từng nguồn và thông tin lần build |
 
-### Bảng `kanji` (27 cột)
+### Bảng `kanji` (28 cột)
 
 | Nhóm | Cột | Ý nghĩa |
 |---|---|---|
@@ -173,8 +177,9 @@ bảng `meta` ghi commit đã pin của từng nguồn.
 | Phân loại | `is_jouyou`, `is_kyouiku`, `in_jlpt`, `is_supplementary` | Cờ thành viên: jouyou (2.136), kyouiku (1.006), danh sách Waller (2.211), cấp được OpenJLPT bổ sung (172) |
 | Đọc & nghĩa | `onyomi`, `kunyomi`, `nanori` | Âm on (hiragana), âm kun, cách đọc tên riêng — danh sách JSON |
 | Đọc & nghĩa | `meanings_en` | Nghĩa tiếng Anh — danh sách JSON |
-| Bộ thủ | `radical_char`, `radical_number` | Bộ Kangxi dạng ký tự và số thứ tự |
-| Tiếng Việt | `han_viet`, `han_viet_source` | Âm Hán Việt và nguồn thực tế đã dùng (`kanjidictvn` / `enriched-jouyou`) |
+| Bộ thủ | `radical_char`, `radical_number` | Bộ Kangxi dạng ký tự và số thứ tự (số phủ đủ 13.108 kanji) |
+| Bộ thủ | `components` | Bộ thủ cấu thành theo KRADFILE — danh sách JSON (12.156 kanji) |
+| Tiếng Việt | `han_viet`, `han_viet_source` | Âm Hán Việt và nguồn thực tế đã dùng (`kanjidictvn` / `enriched-jouyou` / `kanjidic2`) |
 | Tiếng Việt | `giai_nghia`, `net_but`, `hinh_thai` | Giải nghĩa; chuỗi ký hiệu nét bút; dạng chữ IDS |
 | Tiếng Việt | `radical_vn`, `vn_source` | Tên bộ tiếng Việt, vd `nhật 日 (+0 nét)`; nguồn của nhóm trường tiếng Việt |
 | WaniKani | `wk_level`, `wk_meanings`, `wk_readings_on`, `wk_readings_kun`, `wk_radicals` | Dữ liệu WaniKani (`^`/`!` là tiền tố gốc của WaniKani) |
@@ -189,7 +194,8 @@ Phân bố `jlpt_level`: N1 = 1.345 · N2 = 398 · N3 = 387 · N4 = 169 · N5 = 
 | Đọc, số nét, grade, tần suất, bộ Kangxi, nanori, nghĩa tiếng Anh | OpenJLPT (KANJIDIC2 2026); kanji ngoài OpenJLPT lấy từ kanji-data |
 | `jlpt_level` | OpenJLPT (đã gồm 172 kanji supplementary); nếu thiếu thì cấp Waller từ kanji-data |
 | `wk_*` | kanji-data (nguồn duy nhất) |
-| `han_viet` | KanjidictVN thô; bản enrich chỉ dự phòng khi bản thô thiếu/rỗng (9.991 từ KanjidictVN · 1 dự phòng · 3.116 trống) |
+| `radical_number`, `components` | `radical_number`: OpenJLPT, lấp bằng số Kangxi cổ điển của KANJIDIC2 khi OpenJLPT thiếu (ký tự bộ không suy ra từ số); `components`: KRADFILE qua japanese-language-data |
+| `han_viet` | KanjidictVN thô; bản enrich dự phòng khi bản thô thiếu/rỗng; KANJIDIC2 (qua japanese-language-data) là tầng cuối khi cả hai thiếu (9.991 từ KanjidictVN · 1 enrich · 1.545 KANJIDIC2 · 1.571 trống) |
 | Các trường tiếng Việt còn lại | Bản jouyou đã enrich trước, rồi KanjidictVN thô |
 
 ## Nguồn dữ liệu
@@ -205,6 +211,7 @@ trong repo này. Tên thư mục, URL gốc, commit đã pin và danh sách file
 | `sources/kanji-data/` | [davidluzgouveia/kanji-data](https://github.com/davidluzgouveia/kanji-data) | `00fd707` | MIT |
 | `sources/kanjidictvn/` | [trungnt2910/KanjiDictVN](https://github.com/trungnt2910/KanjiDictVN) | không rõ (bản export) | MIT cho mã nguồn upstream; dữ liệu tiếng Việt © hvdic.thivien.net |
 | `sources/enriched-jouyou/` | Dữ liệu nội bộ (trích từ `NVL4826/kanji-data-hanviet` @ `9273e11`, đã enrich thêm trường tiếng Việt) | — | Nội bộ |
+| `sources/japanese-language-data/` | [jkindrix/japanese-language-data](https://github.com/jkindrix/japanese-language-data) | `04014e0` | CC BY-SA 4.0 (dữ liệu nền: EDRDG KRADFILE/RADKFILE/KANJIDIC2) |
 
 ### 1. OpenJLPT — dữ liệu tiếng Nhật và từ vựng ví dụ
 
@@ -244,6 +251,21 @@ tiếng Việt (`han_viet`, `giai_nghia`, `bo`, `net_but`, `hinh_thai`, `Unicode
 Trong build hiện tại đây là nguồn dự phòng cho `han_viet` và nguồn ưu tiên cho các trường tiếng Việt
 còn lại; cột `han_viet_source`/`vn_source` ghi rõ nguồn đã dùng cho từng dòng.
 
+### 5. japanese-language-data — bộ thủ cấu thành, số Kangxi và Hán Việt dự phòng
+
+- **Repo:** https://github.com/jkindrix/japanese-language-data · **Commit:** `04014e0`
+  (các file được vendor khớp từng byte với upstream tại commit này)
+- **Được vendor và thực sự dùng:** chỉ `radicals.json` và `kanji.json` từ bản built của upstream
+  (sinh ngày 2026-04-14), kèm `LICENSE` và `ATTRIBUTION.md`. Build chỉ đọc đúng vài trường:
+  `kanji_to_radicals` (KRADFILE) cho cột `components`, `radical.classical` của KANJIDIC2 để lấp
+  `radical_number`, và `readings_cjk.vietnamese` làm tầng dự phòng cuối cho `han_viet`.
+  Các file cross-ref khác của upstream (`words.json` 23k từ JMdict common, `kanji-to-words`,
+  `word-to-kanji`, `radical-to-kanji`) **không** được vendor vì trùng với dữ liệu OpenJLPT hiện có
+  hoặc suy ra được từ chính hai file trên.
+- **Giấy phép:** CC BY-SA 4.0. Dữ liệu nền của EDRDG (KRADFILE/RADKFILE/KANJIDIC2, qua
+  scriptin/jmdict-simplified) và nghĩa bộ thủ từ Wikipedia (CC BY-SA 4.0) — xem `LICENSE` và
+  `ATTRIBUTION.md` trong thư mục nguồn.
+
 ## Cập nhật nguồn
 
 Muốn dùng bản nguồn mới hơn: clone repo gốc ở các URL trên, checkout commit mong muốn,
@@ -268,7 +290,8 @@ kanji/
 │   ├── openjlpt/              # OpenJLPT @ 0d1d341 — data/json/{kanji,vocab}/, LICENSE, NOTICE.md
 │   ├── kanji-data/            # kanji-data @ 00fd707 — kanji.json, kanji-jouyou.json, kanji-kyouiku.json, LICENSE
 │   ├── kanjidictvn/           # Export KanjidictVN — kanji_bank_1.json, kanji_bank_2.json, LICENSE.md
-│   └── enriched-jouyou/       # Bản jouyou đã enrich (đầu vào dự phòng của build)
+│   ├── enriched-jouyou/       # Bản jouyou đã enrich (đầu vào dự phòng của build)
+│   └── japanese-language-data/# jkindrix @ 04014e0 — radicals.json, kanji.json, LICENSE, ATTRIBUTION.md
 └── data/db/                   # Sản phẩm đã build (tạo lại bằng build_database.py)
     ├── kanji.sqlite           # Database chính: kanji, vocab, kanji_vocab, meta
     ├── kanji.jsonl            # Export phẳng bảng kanji (13.108 dòng)
@@ -288,6 +311,11 @@ kanji/
   và được đánh dấu supplementary; dạng jouyou (剥, 叱) giữ giá trị kanji-data, `jlpt_level` để trống.
 - Các xung đột từng được xử lý khi hợp nhất (grade lệch 59, số nét lệch 2, onyomi lệch 10 sau quy đổi
   katakana→hiragana) ghi chi tiết trong `data/db/BUILD-REPORT.md`.
+- **`han_viet` lấy từ KANJIDIC2 là tầng dự phòng cuối, chất lượng thấp hơn hai tầng trên:** cách đọc
+  tiếng Việt trong KANJIDIC2 thường chỉ có một âm (không có biến thể kiểu `nhật`/`nhựt`) và chưa được
+  enrich thủ công; cột `han_viet_source = "kanjidic2"` đánh dấu rõ các dòng này.
+- **Bộ thủ cấu thành thiếu ở 952 kanji** không có trong KRADFILE; đồng thời `radical_char` chỉ suy ra
+  được cho kanji có trong OpenJLPT (2.383) — các kanji còn lại có `radical_number` nhưng không có ký tự bộ.
 
 ## Giấy phép và ghi công
 
@@ -300,6 +328,7 @@ Dữ liệu trong repo này tuân theo giấy phép của từng nguồn gốc (
 | Repo biên soạn kanji-data (cột `wk_*` và khung 13.108 kanji) | MIT (dữ liệu nền: giấy phép gốc của EDRDG/Waller/WaniKani) |
 | Export KanjidictVN (trường tiếng Việt) | MIT cho mã nguồn upstream © 2023 Trung Nguyen; dữ liệu tiếng Việt © hvdic.thivien.net (xem mục 3) |
 | Bản jouyou đã enrich | Nội bộ |
+| japanese-language-data (bộ thủ cấu thành, số Kangxi, Hán Việt dự phòng) | CC BY-SA 4.0 (dữ liệu nền EDRDG) |
 
 Database hợp nhất trong repo này là **tác phẩm phái sinh đã chỉnh sửa** từ dữ liệu OpenJLPT
 (các thay đổi so với bản gốc được liệt kê trong [`NOTICE.md`](NOTICE.md)); phần phái sinh từ OpenJLPT

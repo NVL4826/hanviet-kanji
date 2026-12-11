@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the unified kanji database from the three source repos.
+"""Build the unified kanji database from the vendored source snapshots.
 
 Vendored source snapshots under sources/ (only the files this build reads;
 see sources/README.md for upstream URLs, pinned commits and licenses):
@@ -7,6 +7,10 @@ see sources/README.md for upstream URLs, pinned commits and licenses):
   - sources/kanji-data/      davidluzgouveia/kanji-data @ 00fd707 (KANJIDIC + JLPT + WaniKani, MIT)
   - sources/kanjidictvn/     https://github.com/trungnt2910/KanjiDictVN export (Yomitan kanji_bank format, commit unknown)
   - sources/enriched-jouyou/ previously enriched jouyou (manual han_viet decisions)
+  - sources/japanese-language-data/ jkindrix/japanese-language-data @ 04014e0
+    (only radicals.json + kanji.json are read, and only for component radicals,
+    classical radical numbers, and KANJIDIC2 Vietnamese readings as a last-resort
+    han_viet fallback; CC BY-SA 4.0 / EDRDG)
 
 Grammar data from OpenJLPT is intentionally NOT ingested: this database is about kanji,
 vocabulary is kept only as a source of example words for kanji.
@@ -20,6 +24,7 @@ Outputs:
 
 import json
 import sqlite3
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -34,7 +39,7 @@ VARIANT_PAIRS = [("剥", "剝"), ("叱", "𠮟")]
 KANJI_COLUMNS = [
     "character", "strokes", "grade", "freq", "jlpt_level",
     "is_supplementary", "is_jouyou", "is_kyouiku", "in_jlpt",
-    "radical_char", "radical_number", "radical_vn",
+    "radical_char", "radical_number", "radical_vn", "components",
     "onyomi", "kunyomi", "nanori", "meanings_en",
     "han_viet", "han_viet_source", "giai_nghia", "net_but", "hinh_thai",
     "wk_level", "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals",
@@ -63,6 +68,22 @@ def load_json(path: Path):
         return json.load(f)
 
 
+JKINDRIX_COMMIT = "04014e0 (vendored snapshot, see sources/README.md)"
+
+
+def normalize_vietnamese_readings(values) -> list:
+    """Normalise KANJIDIC2 Vietnamese readings to the han_viet convention:
+    NFC, stripped, lowercased, de-duplicated (order preserved)."""
+    out = []
+    for v in values or []:
+        if not isinstance(v, str):
+            continue
+        v = unicodedata.normalize("NFC", v).strip().lower()
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -87,6 +108,17 @@ def main() -> None:
             vn_raw[item[0]] = item
 
     enriched = load_json(ROOT / "sources" / "enriched-jouyou" / "kanji-jouyou.json")
+
+    # jkindrix/japanese-language-data: only two files are ingested, and only
+    # selected fields (see README "Nguồn dữ liệu" for the rationale).
+    jk_radicals_data = load_json(ROOT / "sources" / "japanese-language-data" / "radicals.json")
+    components_map = jk_radicals_data.get("kanji_to_radicals") or {}
+    jk_kanji_data = load_json(ROOT / "sources" / "japanese-language-data" / "kanji.json")
+    jk_kanji = {
+        e["character"]: e
+        for e in jk_kanji_data.get("kanji", [])
+        if isinstance(e, dict) and e.get("character")
+    }
 
     jouyou_set = set(kd_jouyou)
     kyouiku_set = set(kd_kyouiku)
@@ -117,6 +149,13 @@ def main() -> None:
         if ch in vn_raw and v.get("han_viet") != (vn_raw[ch][1] or "").split()
     )
 
+    # Cross-check component radicals: radicals.json (KRADFILE) is authoritative
+    # here; kanji.json carries the same mapping as radical_components.
+    components_mismatch = [
+        ch for ch, comps in components_map.items()
+        if ch in jk_kanji and list(comps or []) != list(jk_kanji[ch].get("radical_components") or [])
+    ]
+
     # ---------- Merge kanji ----------
     rows = []
     for ch, kd in kd_full.items():
@@ -124,18 +163,28 @@ def main() -> None:
         enr = enriched.get(ch)
         vn = vn_raw.get(ch)
 
+        jk = jk_kanji.get(ch)
+
         # Vietnamese fields: other fields prefer the previously enriched jouyou
         # then raw KanjidictVN. Exception (per user instruction): han_viet prefers
         # raw KanjidictVN; the enriched/manual han_viet is only a fallback when the
-        # raw entry is missing or empty.
+        # raw entry is missing or empty. As a last resort, KANJIDIC2 Vietnamese
+        # readings (via jkindrix kanji.json) fill han_viet where both above miss.
         raw_han_viet = vn[1].split() if (vn is not None and vn[1]) else []
         enr_han_viet = (enr.get("han_viet") or []) if enr is not None else []
+        jk_han_viet = (
+            normalize_vietnamese_readings((jk.get("readings_cjk") or {}).get("vietnamese"))
+            if jk is not None else []
+        )
         if raw_han_viet:
             han_viet = raw_han_viet
             han_viet_source = "kanjidictvn"
         elif enr_han_viet:
             han_viet = enr_han_viet
             han_viet_source = "enriched-jouyou"
+        elif jk_han_viet:
+            han_viet = jk_han_viet
+            han_viet_source = "kanjidic2"
         else:
             han_viet = []
             han_viet_source = None
@@ -194,6 +243,16 @@ def main() -> None:
             radical_number = None
             nanori = []
 
+        # Fill the classical (Kangxi) radical number from KANJIDIC2 via
+        # jkindrix kanji.json where OpenJLPT has none. radical_char is NOT
+        # synthesised from the number: several radical variants share one
+        # classical number, so the character cannot be derived unambiguously.
+        if radical_number is None and jk is not None:
+            classical = (jk.get("radical") or {}).get("classical")
+            if classical is not None:
+                radical_number = classical
+                stats["radical_number_filled"] += 1
+
         rows.append({
             "character": ch,
             "strokes": strokes,
@@ -207,6 +266,7 @@ def main() -> None:
             "radical_char": radical_char,
             "radical_number": radical_number,
             "radical_vn": bo_vn or None,
+            "components": list(components_map.get(ch) or []),
             "onyomi": onyomi,
             "kunyomi": kunyomi,
             "nanori": nanori,
@@ -248,7 +308,7 @@ def main() -> None:
             strokes INTEGER, grade INTEGER, freq INTEGER,
             jlpt_level TEXT,
             is_supplementary INTEGER, is_jouyou INTEGER, is_kyouiku INTEGER, in_jlpt INTEGER,
-            radical_char TEXT, radical_number INTEGER, radical_vn TEXT,
+            radical_char TEXT, radical_number INTEGER, radical_vn TEXT, components TEXT,
             onyomi TEXT, kunyomi TEXT, nanori TEXT, meanings_en TEXT,
             han_viet TEXT, han_viet_source TEXT, giai_nghia TEXT, net_but TEXT, hinh_thai TEXT,
             wk_level INTEGER, wk_meanings TEXT, wk_readings_on TEXT, wk_readings_kun TEXT, wk_radicals TEXT,
@@ -277,12 +337,14 @@ def main() -> None:
         "kanjidictvn_source": "https://github.com/trungnt2910/KanjiDictVN export (sources/kanjidictvn/, commit unknown)",
         "built_from": "scripts/build_database.py",
         "openjlpt_data_license": "CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/ (see root LICENSE and NOTICE.md)",
+        "japanese_language_data_commit": JKINDRIX_COMMIT,
+        "japanese_language_data_license": "CC BY-SA 4.0 (EDRDG KRADFILE/RADKFILE/KANJIDIC2 underlying; see sources/japanese-language-data/LICENSE and ATTRIBUTION.md)",
         "grammar_included": "no (kanji database; OpenJLPT grammar intentionally not ingested)",
     }
     con.executemany("INSERT INTO meta VALUES (?,?)", meta_items.items())
 
     list_cols = {"onyomi", "kunyomi", "nanori", "meanings_en", "han_viet", "giai_nghia",
-                 "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals"}
+                 "wk_meanings", "wk_readings_on", "wk_readings_kun", "wk_radicals", "components"}
     cols = list(rows[0].keys()) if rows else KANJI_COLUMNS
     con.executemany(
         f"INSERT INTO kanji ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
@@ -342,6 +404,8 @@ SQLite file for commit hashes). Grammar is intentionally excluded.
 | OpenJLPT vocab | {len(oj_vocab)} |
 | KanjidictVN entries | {len(vn_raw)} |
 | kanji_vocab links | {len(links)} |
+| japanese-language-data radicals | {len(jk_radicals_data.get('radicals') or [])} |
+| japanese-language-data kanji | {len(jk_kanji)} |
 
 ## DB coverage
 
@@ -349,9 +413,11 @@ SQLite file for commit hashes). Grammar is intentionally excluded.
 - is_kyouiku: {count(lambda r: r['is_kyouiku'])}
 - in_jlpt (Waller level present): {count(lambda r: r['in_jlpt'])}
 - is_supplementary: {count(lambda r: r['is_supplementary'])}
-- With han_viet: {count(lambda r: bool(r['han_viet']))} (from KanjidictVN: {count(lambda r: r['han_viet_source'] == 'kanjidictvn')}, from enriched jouyou fallback: {count(lambda r: r['han_viet_source'] == 'enriched-jouyou')})
+- With han_viet: {count(lambda r: bool(r['han_viet']))} (from KanjidictVN: {count(lambda r: r['han_viet_source'] == 'kanjidictvn')}, from enriched jouyou fallback: {count(lambda r: r['han_viet_source'] == 'enriched-jouyou')}, from KANJIDIC2 last-resort fallback: {count(lambda r: r['han_viet_source'] == 'kanjidic2')})
 - With giai_nghia: {count(lambda r: bool(r['giai_nghia']))}
 - With radical_vn: {count(lambda r: bool(r['radical_char'] or r['radical_vn']))}
+- With components (KRADFILE via japanese-language-data): {count(lambda r: bool(r['components']))}
+- With radical_number: {count(lambda r: r['radical_number'] is not None)} (filled from KANJIDIC2 classical number where OpenJLPT had none: {stats['radical_number_filled']})
 - With net_but: {count(lambda r: bool(r['net_but']))}
 - With nanori: {count(lambda r: bool(r['nanori']))}
 - JLPT level distribution: {dict(Counter(r['jlpt_level'] for r in rows if r['jlpt_level']))}
@@ -365,14 +431,18 @@ SQLite file for commit hashes). Grammar is intentionally excluded.
 - strokes differs: {len(stroke_diffs)} {stroke_diffs}
 - onyomi differs (after katakana->hiragana): {len(onyomi_diffs)} {onyomi_diffs[:10]}
 - OpenJLPT kanji not found in kanji-data full: {stats['oj_kanji_not_in_kd_full']}
+- Component radicals mismatch (radicals.json vs kanji.json radical_components): {len(components_mismatch)} {components_mismatch[:10]}
 
 ## Vietnamese fields
 
-- Source priority for han_viet: raw KanjidictVN > previously enriched jouyou
+- Source priority for han_viet: raw KanjidictVN > previously enriched jouyou >
+  KANJIDIC2 Vietnamese readings (last resort, via japanese-language-data kanji.json)
   (per user instruction: KanjidictVN wins over manual han_viet).
 - Enriched jouyou han_viet differs from raw KanjidictVN on {enriched_hv_diff} of its
   entries; on those entries the raw KanjidictVN value is now used, and the manual
-  value survives only where the raw entry is missing/empty.
+  value survives only where the raw entry is missing/empty. Where both are
+  missing/empty, the KANJIDIC2 Vietnamese reading is used (NFC-normalised,
+  lowercased), tagged han_viet_source = 'kanjidic2'.
 - Other Vietnamese fields (giai_nghia, radical_vn, net_but, hinh_thai):
   enriched jouyou > raw KanjidictVN.
 - Variant pairs present as separate rows in KANJIDIC2: {VARIANT_PAIRS}.
@@ -385,6 +455,11 @@ SQLite file for commit hashes). Grammar is intentionally excluded.
   This database is an adapted derivative of the OpenJLPT data, released under CC BY-SA 4.0
   for the OpenJLPT-derived material (see root LICENSE and NOTICE.md for attribution and changes).
 - kanji-data: MIT (underlying data remains KANJIDIC/JLPT/WaniKani derived).
+- japanese-language-data (vendored in sources/japanese-language-data/):
+  https://github.com/jkindrix/japanese-language-data @ {JKINDRIX_COMMIT.split()[0]}.
+  Only radicals.json (KRADFILE component radicals) and kanji.json (KANJIDIC2
+  classical radical numbers + Vietnamese readings) are ingested, under CC BY-SA 4.0
+  (EDRDG underlying); see the vendored LICENSE and ATTRIBUTION.md there.
 - KanjidictVN export (vendored in sources/kanjidictvn/): https://github.com/trungnt2910/KanjiDictVN
   (commit unknown — the provided export has no git history). Upstream code is MIT
   (c) 2023 Trung Nguyen, vendored as sources/kanjidictvn/LICENSE.md; per the upstream
