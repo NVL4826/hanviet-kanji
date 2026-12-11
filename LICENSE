@@ -1,0 +1,17 @@
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+
+This repository contains an adapted, merged kanji database. The parts of this
+repository derived from OpenJLPT (https://github.com/evanclan/OpenJLPT) — its
+kanji readings, meanings, stroke counts, grades, JLPT level assignments,
+vocabulary and example sentences, as vendored under sources/openjlpt/ and as
+merged into data/db/ — are licensed under the Creative Commons
+Attribution-ShareAlike 4.0 International license.
+
+Full legal code: https://creativecommons.org/licenses/by-sa/4.0/legalcode.en
+Human-readable deed: https://creativecommons.org/licenses/by-sa/4.0/
+A vendored copy of the license text is included at sources/openjlpt/LICENSE.
+
+Components originating from other sources keep their own licenses (kanji-data
+under MIT; KanjidictVN upstream code under MIT; Vietnamese readings/glosses
+(c) hvdic.thivien.net). See NOTICE.md in this directory for attribution,
+modification notes, and per-component licensing.
